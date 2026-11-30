@@ -215,6 +215,7 @@ class OSGeolocationIslands : CordovaPlugin() {
     }
 
     override fun onDestroy() {
+        IONGLOCLocationButtonRegistry.unregister(locationController)
         closeEventsChannel()
         controller.dispose()
         locationCoroutineScope.cancel()
