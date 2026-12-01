@@ -17,7 +17,7 @@ This plugin requires location permissions in `AndroidManifest.xml`. The build ac
 
 | Variable | Type | Required | Default | Description |
 |----------|------|----------|---------|-------------|
-| `LOCATION_PERMISSION_TYPE` | string | no | `PRECISE` | Controls which location permissions are declared in the manifest. Both permissions are added unconditionally and then pruned based on this value: `PRECISE` keeps both, `APPROXIMATE` removes `ACCESS_FINE_LOCATION`, `NONE` removes both, `ONLY_FOR_LOCATION_BUTTON` keeps both but flags `ACCESS_FINE_LOCATION` with `onlyForLocationButton`, so on Android 17 and later precise location is granted only through the location button. Unset or empty string behaves as `PRECISE`. Values are case-sensitive. |
+| `LOCATION_PERMISSION_TYPE` | string | no | `PRECISE` | Controls which location permissions are declared in the manifest. Both permissions are added unconditionally and then pruned based on this value: `PRECISE` keeps both, `APPROXIMATE` removes `ACCESS_FINE_LOCATION`, `NONE` removes both, `ONLY_FOR_LOCATION_BUTTON` keeps both but flags `ACCESS_FINE_LOCATION` with `onlyForLocationButton`, so on Android 17 and later precise location is granted only through the location button. `ONLY_FOR_LOCATION_BUTTON` needs MABS 13: Android SDK 36 doesn't know the flag, so a MABS 12 build fails. Unset or empty string behaves as `PRECISE`. Values are case-sensitive. |
 
 ## ODC Setup
 
