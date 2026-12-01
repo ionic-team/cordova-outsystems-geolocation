@@ -352,25 +352,18 @@ hasNativeTimeoutHandling_fn = function(success) {
 const OSGeolocationInstance = new OSGeolocation();
 const locationButtonMounts = /* @__PURE__ */ new Map();
 const locationButtonMountByContainerId = /* @__PURE__ */ new Map();
-const WRAPPED_ATTRIBUTE = "data-os-location-button-wrapped";
-const locationButtonStyleRule = `
-os-location-button:where([${WRAPPED_ATTRIBUTE}]) {
-    background-color: var(--os-location-button-background, var(--token-bg-primary-base-default,
-        var(--background-color-primary, var(--token-semantics-primary-base, var(--color-primary, #105CEF)))));
-    color: var(--os-location-button-text-color, #FFFFFF);
-    border-style: solid;
-    border-color: var(--os-location-button-border-color, transparent);
-    border-width: var(--os-location-button-border-width, 0px);
-    border-radius: var(--os-location-button-radius, 16px);
-    --os-location-button-icon-color: var(--os-location-button-icon);
-}`;
+const defaultBackgroundColor = "var(--token-bg-primary-base-default, var(--background-color-primary, var(--token-semantics-primary-base, var(--color-primary, #105CEF))))";
+function resolveBackgroundColor(value) {
+  const color = typeof value === "string" ? value.trim() : "";
+  return color !== "" && CSS.supports("color", color) ? color : defaultBackgroundColor;
+}
 const locationButtonStyles = [
-  ["backgroundColor", "--os-location-button-background", "", true],
-  ["textColor", "--os-location-button-text-color", "", true],
-  ["iconColor", "--os-location-button-icon", "", true],
-  ["borderColor", "--os-location-button-border-color", "", true],
-  ["cornerRadius", "--os-location-button-radius", "px", false],
-  ["borderWidth", "--os-location-button-border-width", "px", false]
+  ["backgroundColor", "background-color", ""],
+  ["textColor", "color", ""],
+  ["iconColor", "--os-location-button-icon-color", ""],
+  ["borderColor", "border-color", ""],
+  ["cornerRadius", "border-radius", "px"],
+  ["borderWidth", "border-width", "px"]
 ];
 const locationButtonAttributes = [
   ["textType", "text-type", (value) => String(value)],
@@ -388,29 +381,32 @@ function applyLocationButtonProperties(element, properties) {
       element.setAttribute(attribute, format(value));
     }
   }
-  for (const [property, variable, unit, isColor] of locationButtonStyles) {
+  for (const [property, cssProperty, unit] of locationButtonStyles) {
     if (!Object.prototype.hasOwnProperty.call(properties, property)) continue;
-    const raw = properties[property];
-    const value = raw === void 0 || raw === null ? "" : String(raw).trim();
-    if (value === "" || isColor && !CSS.supports("color", value)) {
-      element.style.removeProperty(variable);
+    if (property === "backgroundColor") {
+      element.style.setProperty(cssProperty, resolveBackgroundColor(properties[property]));
+      continue;
+    }
+    const value = properties[property];
+    if (value === void 0 || value === null || value === "") {
+      element.style.removeProperty(cssProperty);
     } else {
-      element.style.setProperty(variable, `${value}${unit}`);
+      element.style.setProperty(cssProperty, `${String(value)}${unit}`);
     }
   }
 }
-function installLocationButtonStyles() {
+function hideUndefinedLocationButtons() {
   if (document.querySelector("style[data-os-location-button-undefined]")) return;
   const style = document.createElement("style");
   style.dataset.osLocationButtonUndefined = "";
-  style.textContent = "os-location-button:not(:defined) { display: none !important; }" + locationButtonStyleRule;
+  style.textContent = "os-location-button:not(:defined) { display: none !important; }";
   document.head.append(style);
 }
 function mountLocationButton(containerId, properties, onGrant, onPosition, onError) {
   if (typeof document === "undefined" || typeof customElements === "undefined") {
     throw new Error("Location Button requires a browser document");
   }
-  installLocationButtonStyles();
+  hideUndefinedLocationButtons();
   const container = document.getElementById(containerId);
   if (!container) {
     throw new Error(`Location Button container not found: ${containerId}`);
@@ -418,7 +414,6 @@ function mountLocationButton(containerId, properties, onGrant, onPosition, onErr
   const existingHandle = locationButtonMountByContainerId.get(containerId);
   if (existingHandle) destroyLocationButton(existingHandle);
   const element = document.createElement("os-location-button");
-  element.setAttribute(WRAPPED_ATTRIBUTE, "");
   applyLocationButtonProperties(element, properties);
   const grantListener = (event) => {
     const detail = event.detail;

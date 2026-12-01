@@ -426,37 +426,30 @@ interface LocationButtonMount {
 const locationButtonMounts = new Map<string, LocationButtonMount>()
 const locationButtonMountByContainerId = new Map<string, string>()
 
-// The style properties are set as CSS variables, which the rule below turns into the styles the native button
-// reads. The rule has the lowest specificity an element selector allows, so an app's own class rule on
-// os-location-button wins over the properties, and the Studio canvas and the device can share one class.
-// The background falls back to the app's primary color: Mobile UI's, then OutSystems UI's, then the
-// default OutSystems primary.
-const WRAPPED_ATTRIBUTE = "data-os-location-button-wrapped"
-const locationButtonStyleRule = `
-os-location-button:where([${WRAPPED_ATTRIBUTE}]) {
-    background-color: var(--os-location-button-background, var(--token-bg-primary-base-default,
-        var(--background-color-primary, var(--token-semantics-primary-base, var(--color-primary, #105CEF)))));
-    color: var(--os-location-button-text-color, #FFFFFF);
-    border-style: solid;
-    border-color: var(--os-location-button-border-color, transparent);
-    border-width: var(--os-location-button-border-width, 0px);
-    border-radius: var(--os-location-button-radius, 16px);
-    --os-location-button-icon-color: var(--os-location-button-icon);
-}`
+// Primary color of the app's design system, used when BackgroundColor is empty or isn't a valid
+// CSS color. Resolved by the browser on the element: the background primary variables first
+// (Mobile UI, then OutSystems UI), then the regular primary variables (Mobile UI, then
+// OutSystems UI), then the default OutSystems primary.
+const defaultBackgroundColor =
+    "var(--token-bg-primary-base-default, var(--background-color-primary, " +
+    "var(--token-semantics-primary-base, var(--color-primary, #105CEF))))"
 
-// [property, CSS variable, unit, isColor]
+function resolveBackgroundColor(value: unknown): string {
+    const color = typeof value === "string" ? value.trim() : ""
+    return color !== "" && CSS.supports("color", color) ? color : defaultBackgroundColor
+}
+
 const locationButtonStyles: ReadonlyArray<[
     keyof LocationButtonProperties,
     string,
     string,
-    boolean,
 ]> = [
-    ["backgroundColor", "--os-location-button-background", "", true],
-    ["textColor", "--os-location-button-text-color", "", true],
-    ["iconColor", "--os-location-button-icon", "", true],
-    ["borderColor", "--os-location-button-border-color", "", true],
-    ["cornerRadius", "--os-location-button-radius", "px", false],
-    ["borderWidth", "--os-location-button-border-width", "px", false],
+    ["backgroundColor", "background-color", ""],
+    ["textColor", "color", ""],
+    ["iconColor", "--os-location-button-icon-color", ""],
+    ["borderColor", "border-color", ""],
+    ["cornerRadius", "border-radius", "px"],
+    ["borderWidth", "border-width", "px"],
 ]
 
 // Properties that map to plugin-observed HTML attributes on <os-location-button>, rather than
@@ -487,26 +480,28 @@ function applyLocationButtonProperties(
         }
     }
 
-    for (const [property, variable, unit, isColor] of locationButtonStyles) {
+    for (const [property, cssProperty, unit] of locationButtonStyles) {
         if (!Object.prototype.hasOwnProperty.call(properties, property)) continue
-        const raw = properties[property]
-        const value = raw === undefined || raw === null ? "" : String(raw).trim()
-        // An empty or invalid color falls back to the default in locationButtonStyleRule.
-        if (value === "" || (isColor && !CSS.supports("color", value))) {
-            element.style.removeProperty(variable)
+        if (property === "backgroundColor") {
+            element.style.setProperty(cssProperty, resolveBackgroundColor(properties[property]))
+            continue
+        }
+        const value = properties[property]
+        if (value === undefined || value === null || value === "") {
+            element.style.removeProperty(cssProperty)
         } else {
-            element.style.setProperty(variable, `${value}${unit}`)
+            element.style.setProperty(cssProperty, `${String(value)}${unit}`)
         }
     }
 }
 
 // The Geolocation plugin defines the element, hidden where the state is UNAVAILABLE. Where it is never
 // defined (a PWA, or older native code) or not defined yet, the element shows nothing either.
-function installLocationButtonStyles(): void {
+function hideUndefinedLocationButtons(): void {
     if (document.querySelector("style[data-os-location-button-undefined]")) return
     const style = document.createElement("style")
     style.dataset.osLocationButtonUndefined = ""
-    style.textContent = "os-location-button:not(:defined) { display: none !important; }" + locationButtonStyleRule
+    style.textContent = "os-location-button:not(:defined) { display: none !important; }"
     document.head.append(style)
 }
 
@@ -520,7 +515,7 @@ export function mountLocationButton(
     if (typeof document === "undefined" || typeof customElements === "undefined") {
         throw new Error("Location Button requires a browser document")
     }
-    installLocationButtonStyles()
+    hideUndefinedLocationButtons()
     const container = document.getElementById(containerId)
     if (!container) {
         throw new Error(`Location Button container not found: ${containerId}`)
@@ -530,7 +525,6 @@ export function mountLocationButton(
     if (existingHandle) destroyLocationButton(existingHandle)
 
     const element = document.createElement("os-location-button")
-    element.setAttribute(WRAPPED_ATTRIBUTE, "")
     applyLocationButtonProperties(element, properties)
 
     const grantListener = (event: Event) => {
