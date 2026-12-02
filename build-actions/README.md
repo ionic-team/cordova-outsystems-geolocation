@@ -1,6 +1,6 @@
 # OSGeolocationPlugin Build Actions
 
-This plugin requires location permissions in `AndroidManifest.xml`. The build action controls which permissions are declared based on the accuracy tier the consuming app needs.
+This plugin requires location permissions in `AndroidManifest.xml`. `LOCATION_PERMISSION_TYPE` controls which permissions are declared, based on the accuracy tier the consuming app needs. Capacitor builds apply it with the build action. Cordova builds don't run build actions, so the plugin's `hooks/androidLocationPermissions.js` applies it from a `config.xml` preference of the same name instead (see step 3 of [ODC Setup](#odc-setup)).
 
 ## What this configures
 
@@ -48,7 +48,23 @@ This plugin requires location permissions in `AndroidManifest.xml`. The build ac
    **Add Extensibility Setting**. The consuming app then sets values in ODC Portal →
    app → **Mobile distribution** → **Extensibility settings**.
 
-3. Build in the ODC Portal using MABS 12 or greater:
+3. For Cordova builds, pass the same value as an Android preference, which the hook reads:
+
+   ```json
+   {
+       "pluginConfigurations": {
+           "cordova": {
+               "preferences": {
+                   "android": {
+                       "LOCATION_PERMISSION_TYPE": "$extensibilitySettings.LocationPermissionType"
+                   }
+               }
+           }
+       }
+   }
+   ```
+
+4. Build in the ODC Portal using MABS 13 or greater (the plugin needs Android SDK 37):
    - **ODC app:** build the app directly.
    - **ODC Mobile Library (plugin):** consume the library in an ODC app, then
      build that app.
