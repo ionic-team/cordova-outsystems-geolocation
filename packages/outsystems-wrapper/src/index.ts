@@ -1,4 +1,4 @@
-import { ClearWatchOptions, OSGLOCPosition, PluginError, Position, CurrentPositionOptions, WatchPositionOptions } from "../../cordova-plugin/src/definitions"
+import { ClearWatchOptions, LocationButtonState, OSGLOCPosition, PluginError, Position, CurrentPositionOptions, WatchPositionOptions } from "../../cordova-plugin/src/definitions"
 import { v4 as uuidv4 } from 'uuid'
 
 class OSGeolocation {
@@ -221,6 +221,33 @@ class OSGeolocation {
     }
 
     /**
+     * Tells whether the Location Button shows a button: AVAILABLE_SYSTEM on Android 17 and later,
+     * AVAILABLE_COMPAT on older Android versions, and UNAVAILABLE on iOS, in a PWA, or when the
+     * native code doesn't support the button.
+     */
+    getLocationButtonState(success: (state: LocationButtonStateValue) => void): void {
+        const resolve = (result?: Partial<LocationButtonState>) => {
+            if (result?.state === "system") success("AVAILABLE_SYSTEM")
+            else if (result?.state === "compat") success("AVAILABLE_COMPAT")
+            else success("UNAVAILABLE")
+        }
+        let plugin: { getLocationButtonState?: () => Promise<LocationButtonState> } | undefined
+        if (this.#isCapacitorPluginDefined()) {
+            // @ts-ignore
+            plugin = window.CapacitorPlugins.Geolocation
+        } else if (this.#isCordovaPluginDefined()) {
+            // @ts-ignore
+            plugin = cordova.plugins.Geolocation
+        }
+        // Older native code, for example after an OTA update, doesn't have the method.
+        if (typeof plugin?.getLocationButtonState !== "function") {
+            resolve()
+            return
+        }
+        plugin.getLocationButtonState().then(resolve, () => resolve())
+    }
+
+    /**
     * Clears the specified heading watch.
     */
     clearWatch(options: ClearWatchOptions, success: () => void = () => { }, error: (error: PluginError | GeolocationPositionError) => void = () => { }): void {
@@ -362,3 +389,246 @@ class OSGeolocation {
 }
 
 export const OSGeolocationInstance = new OSGeolocation()
+
+export type LocationButtonStateValue = "AVAILABLE_SYSTEM" | "AVAILABLE_COMPAT" | "UNAVAILABLE"
+
+export type LocationButtonTextType =
+    | "precise-location"
+    | "use-precise-location"
+    | "share-precise-location"
+    | "near-my-precise-location"
+    | "near-your-precise-location"
+    | "none"
+
+export interface LocationButtonProperties {
+    textType?: LocationButtonTextType
+    backgroundColor?: string
+    textColor?: string
+    iconColor?: string
+    borderColor?: string
+    cornerRadius?: number
+    borderWidth?: number
+    /** Maximum age (ms) of a cached position the button may reuse instead of fetching fresh. */
+    maximumAge?: number
+    /** Timeout (ms) for the underlying location fetch. */
+    timeout?: number
+    /** Whether to fall back to LocationManager if the primary provider fails. @default true */
+    enableLocationFallback?: boolean
+}
+
+interface LocationButtonMount {
+    containerId: string
+    container: HTMLElement
+    element: HTMLElement
+    dispose: () => void
+}
+
+const locationButtonMounts = new Map<string, LocationButtonMount>()
+const locationButtonMountByContainerId = new Map<string, string>()
+
+// Primary color of the app's design system, used when BackgroundColor is empty or isn't a valid
+// CSS color. Resolved by the browser on the element: the background primary variables first
+// (Mobile UI, then OutSystems UI), then the regular primary variables (Mobile UI, then
+// OutSystems UI), then the default OutSystems primary.
+const defaultBackgroundColor =
+    "var(--token-bg-primary-base-default, var(--background-color-primary, " +
+    "var(--token-semantics-primary-base, var(--color-primary, #105CEF))))"
+
+function resolveBackgroundColor(value: unknown): string {
+    const color = typeof value === "string" ? value.trim() : ""
+    return color !== "" && CSS.supports("color", color) ? color : defaultBackgroundColor
+}
+
+const locationButtonStyles: ReadonlyArray<[
+    keyof LocationButtonProperties,
+    string,
+    string,
+]> = [
+    ["backgroundColor", "background-color", ""],
+    ["textColor", "color", ""],
+    ["iconColor", "--os-location-button-icon-color", ""],
+    ["borderColor", "border-color", ""],
+    ["cornerRadius", "border-radius", "px"],
+    ["borderWidth", "border-width", "px"],
+]
+
+// Properties that map to plugin-observed HTML attributes on <os-location-button>, rather than
+// CSS (see locationButtonStyles above for those). `format` turns the property's own value type
+// (string/number/boolean) into the attribute's string representation.
+const locationButtonAttributes: ReadonlyArray<[
+    keyof LocationButtonProperties,
+    string,
+    (value: NonNullable<unknown>) => string,
+]> = [
+    ["textType", "text-type", (value) => String(value)],
+    ["maximumAge", "maximum-age", (value) => String(value)],
+    ["timeout", "timeout", (value) => String(value)],
+    ["enableLocationFallback", "enable-location-fallback", (value) => (value ? "true" : "false")],
+]
+
+function applyLocationButtonProperties(
+    element: HTMLElement,
+    properties: LocationButtonProperties,
+): void {
+    for (const [property, attribute, format] of locationButtonAttributes) {
+        if (!Object.prototype.hasOwnProperty.call(properties, property)) continue
+        const value = properties[property]
+        if (value === undefined || value === null || value === "") {
+            element.removeAttribute(attribute)
+        } else {
+            element.setAttribute(attribute, format(value))
+        }
+    }
+
+    for (const [property, cssProperty, unit] of locationButtonStyles) {
+        if (!Object.prototype.hasOwnProperty.call(properties, property)) continue
+        if (property === "backgroundColor") {
+            element.style.setProperty(cssProperty, resolveBackgroundColor(properties[property]))
+            continue
+        }
+        const value = properties[property]
+        if (value === undefined || value === null || value === "") {
+            element.style.removeProperty(cssProperty)
+        } else {
+            element.style.setProperty(cssProperty, `${String(value)}${unit}`)
+        }
+    }
+}
+
+// The Geolocation plugin defines the element, hidden where the state is UNAVAILABLE. Where it is never
+// defined (a PWA, or older native code) or not defined yet, the element shows nothing either.
+function hideUndefinedLocationButtons(): void {
+    if (document.querySelector("style[data-os-location-button-undefined]")) return
+    const style = document.createElement("style")
+    style.dataset.osLocationButtonUndefined = ""
+    style.textContent = "os-location-button:not(:defined) { display: none !important; }"
+    document.head.append(style)
+}
+
+export function mountLocationButton(
+    containerId: string,
+    properties: LocationButtonProperties,
+    onGrant?: (granted: boolean) => void,
+    onPosition?: (position: Position) => void,
+    onError?: (reason: string, code?: string) => void,
+): string {
+    if (typeof document === "undefined" || typeof customElements === "undefined") {
+        throw new Error("Location Button requires a browser document")
+    }
+    hideUndefinedLocationButtons()
+    const container = document.getElementById(containerId)
+    if (!container) {
+        throw new Error(`Location Button container not found: ${containerId}`)
+    }
+
+    const existingHandle = locationButtonMountByContainerId.get(containerId)
+    if (existingHandle) destroyLocationButton(existingHandle)
+
+    const element = document.createElement("os-location-button")
+    applyLocationButtonProperties(element, properties)
+
+    const grantListener = (event: Event) => {
+        const detail = (event as CustomEvent<{ granted?: unknown }>).detail
+        if (typeof detail?.granted === "boolean") onGrant?.(detail.granted)
+    }
+    const isNestedPosition = (value: Position | OSGLOCPosition): value is Position =>
+        "coords" in value && value.coords != null
+
+    const positionListener = (event: Event) => {
+        // Both plugins normalize to { timestamp, coords: {...} } before dispatching this
+        // event, but a flat legacy payload (top-level latitude/longitude/accuracy, no coords)
+        // is tolerated here too so an out-of-date native build degrades to nothing rather than
+        // silently dropping the event.
+        const detail = (event as CustomEvent<Position | OSGLOCPosition | undefined>).detail
+        if (!detail) return
+        const position: Position = isNestedPosition(detail)
+            ? detail
+            : {
+                  timestamp: detail.timestamp,
+                  coords: {
+                      latitude: detail.latitude,
+                      longitude: detail.longitude,
+                      accuracy: detail.accuracy,
+                      altitude: detail.altitude,
+                      altitudeAccuracy: detail.altitudeAccuracy,
+                      heading: detail.heading,
+                      speed: detail.speed,
+                  },
+              }
+        if (
+            Number.isFinite(position.coords.latitude) &&
+            Number.isFinite(position.coords.longitude) &&
+            Number.isFinite(position.coords.accuracy) &&
+            Number.isFinite(position.timestamp)
+        ) {
+            onPosition?.(position)
+        }
+    }
+    const errorListener = (event: Event) => {
+        const detail = (event as CustomEvent<{ reason?: unknown; code?: unknown }>).detail
+        onError?.(
+            typeof detail?.reason === "string" ? detail.reason : "Location Button failed",
+            typeof detail?.code === "string" ? detail.code : undefined,
+        )
+    }
+
+    element.addEventListener("location-grant", grantListener)
+    element.addEventListener("location-position", positionListener)
+    element.addEventListener("location-error", errorListener)
+    container.replaceChildren(element)
+
+    const handle = uuidv4()
+    locationButtonMountByContainerId.set(containerId, handle)
+    locationButtonMounts.set(handle, {
+        containerId,
+        container,
+        element,
+        dispose: () => {
+            element.removeEventListener("location-grant", grantListener)
+            element.removeEventListener("location-position", positionListener)
+            element.removeEventListener("location-error", errorListener)
+            element.remove()
+        },
+    })
+    return handle
+}
+
+export function updateLocationButton(
+    handle: string,
+    properties: LocationButtonProperties,
+): void {
+    const mount = locationButtonMounts.get(handle)
+    if (!mount) throw new Error("Location Button handle is not mounted")
+    const currentContainer = document.getElementById(mount.containerId)
+    if (!currentContainer) {
+        throw new Error(`Location Button container not found: ${mount.containerId}`)
+    }
+    if (currentContainer !== mount.container || mount.element.parentElement !== currentContainer) {
+        currentContainer.replaceChildren(mount.element)
+        mount.container = currentContainer
+    }
+    applyLocationButtonProperties(mount.element, properties)
+}
+
+export function updateLocationButtonInContainer(
+    containerId: string,
+    properties: LocationButtonProperties,
+): void {
+    const handle = locationButtonMountByContainerId.get(containerId)
+    if (handle) updateLocationButton(handle, properties)
+}
+
+export function destroyLocationButton(handle: string): void {
+    const mount = locationButtonMounts.get(handle)
+    if (!mount) return
+    locationButtonMounts.delete(handle)
+    if (locationButtonMountByContainerId.get(mount.containerId) === handle) {
+        locationButtonMountByContainerId.delete(mount.containerId)
+    }
+    mount.dispose()
+}
+
+export function destroyLocationButtonInContainer(containerId: string): void {
+    const handle = locationButtonMountByContainerId.get(containerId)
+    if (handle) destroyLocationButton(handle)
+}

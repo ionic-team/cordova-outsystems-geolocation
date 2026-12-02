@@ -1,22 +1,24 @@
 const fs = require('fs');
 const path = require('path');
-const { ConfigParser } = require('cordova-common');
-const { DOMParser, XMLSerializer } = require('@xmldom/xmldom');
 
 const PRECISE = 'PRECISE';
 const APPROXIMATE = 'APPROXIMATE';
 const NONE = 'NONE';
+const ONLY_FOR_LOCATION_BUTTON = 'ONLY_FOR_LOCATION_BUTTON';
 const FINE_LOCATION = 'android.permission.ACCESS_FINE_LOCATION';
 const COARSE_LOCATION = 'android.permission.ACCESS_COARSE_LOCATION';
 
 module.exports = function(context) {
+    const pluginRoot = context.opts.plugin ? context.opts.plugin.dir : path.join(__dirname, '..');
+    const { ConfigParser } = requireFromPlugin(pluginRoot, 'cordova-common');
+    const { DOMParser, XMLSerializer } = requireFromPlugin(pluginRoot, '@xmldom/xmldom');
     const projectRoot = context.opts.cordova.project ? context.opts.cordova.project.root : context.opts.projectRoot;
     const configXML = path.join(projectRoot, 'config.xml');
     const configParser = new ConfigParser(configXML);
 
     let locationPermissionType = configParser.getPlatformPreference('LOCATION_PERMISSION_TYPE', 'android');
 
-    if (locationPermissionType !== PRECISE && locationPermissionType !== APPROXIMATE && locationPermissionType !== NONE) {
+    if (![PRECISE, APPROXIMATE, NONE, ONLY_FOR_LOCATION_BUTTON].includes(locationPermissionType)) {
         locationPermissionType = PRECISE;
     }
 
@@ -34,6 +36,9 @@ module.exports = function(context) {
 
     if (locationPermissionType === PRECISE) {
         addPermissionToManifest(manifestXmlDoc, FINE_LOCATION);
+    } else if (locationPermissionType === ONLY_FOR_LOCATION_BUTTON) {
+        // On Android 17 and later, precise location is then granted only through the location button.
+        addPermissionToManifest(manifestXmlDoc, FINE_LOCATION, 'onlyForLocationButton');
     }
     addPermissionToManifest(manifestXmlDoc, COARSE_LOCATION);
 
@@ -42,13 +47,20 @@ module.exports = function(context) {
     fs.writeFileSync(manifestFilePath, updatedManifestXmlString, 'utf-8');
 };
 
-function addPermissionToManifest(manifestXmlDoc, permission) {
-    const existingPermissions = Array.from(manifestXmlDoc.getElementsByTagName('uses-permission'));
-    const alreadyExists = existingPermissions.some(el => el.getAttribute('android:name') === permission);
+function requireFromPlugin(pluginRoot, moduleId) {
+    return require(require.resolve(moduleId, { paths: [pluginRoot] }));
+}
 
-    if (!alreadyExists) {
-        const newPermission = manifestXmlDoc.createElement('uses-permission');
-        newPermission.setAttribute('android:name', permission);
-        manifestXmlDoc.documentElement.appendChild(newPermission);
+function addPermissionToManifest(manifestXmlDoc, permission, usesPermissionFlags) {
+    const existingPermissions = Array.from(manifestXmlDoc.getElementsByTagName('uses-permission'));
+    let element = existingPermissions.find(el => el.getAttribute('android:name') === permission);
+
+    if (!element) {
+        element = manifestXmlDoc.createElement('uses-permission');
+        element.setAttribute('android:name', permission);
+        manifestXmlDoc.documentElement.appendChild(element);
+    }
+    if (usesPermissionFlags) {
+        element.setAttribute('android:usesPermissionFlags', usesPermissionFlags);
     }
 }
