@@ -1,40 +1,13 @@
-buildscript {
-    repositories {
-        google()
-        mavenCentral()
-    }
-
-    dependencies {
-        classpath 'com.android.tools.build:gradle:8.2.2'
-    }
-}
-
 dependencies {
-    implementation("io.ionic.libs:iongeolocation-android:2.2.2")
-    implementation("androidx.browser:browser:1.8.0")
-    implementation("com.google.android.gms:play-services-auth:21.2.0")
-    implementation("com.google.android.gms:play-services-location:21.3.0")
+    // Brings ionnativeislands-android and the AndroidX location button.
+    implementation 'io.ionic.libs:iongeolocation-android:4.1.1'
 
-    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-core:1.6.4'
-    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3'
-
-    // appcompact
-    implementation "androidx.appcompat:appcompat:1.7.0"
-
-    // constraint layout
-    implementation "androidx.constraintlayout:constraintlayout:2.2.0-alpha13"
-
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.6.4")
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0'
     implementation 'com.google.code.gson:gson:2.10.1'
 }
 
 
 android {
-    buildTypes {
-        debug {
-            // do not upload debug versions to crashlytics
-        }
-    }
     packagingOptions {
         exclude 'META-INF/NOTICE'
         exclude 'META-INF/LICENSE'
