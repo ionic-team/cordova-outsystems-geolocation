@@ -355,7 +355,15 @@ var __privateMethod = (obj, member, method) => (__accessCheck(obj, member, "acce
   };
   const OSGeolocationInstance = new OSGeolocation();
   const locationButtonMounts = /* @__PURE__ */ new Map();
-  const locationButtonMountByContainerId = /* @__PURE__ */ new Map();
+  const locationButtonHandlesByContainerId = /* @__PURE__ */ new Map();
+  function locationButtonHandles(containerId) {
+    return locationButtonHandlesByContainerId.get(containerId) ?? [];
+  }
+  function findLocationButtonContainer(containerId) {
+    const taken = new Set(locationButtonHandles(containerId).map((handle) => locationButtonMounts.get(handle)?.container));
+    const containers = Array.from(document.querySelectorAll(`[id="${CSS.escape(containerId)}"]`));
+    return containers.find((container) => !taken.has(container)) ?? containers[0] ?? null;
+  }
   const defaultBackgroundColor = "var(--token-bg-primary-base-default, var(--background-color-primary, var(--token-semantics-primary-base, var(--color-primary, #105CEF))))";
   function resolveBackgroundColor(value) {
     const color = typeof value === "string" ? value.trim() : "";
@@ -411,12 +419,13 @@ var __privateMethod = (obj, member, method) => (__accessCheck(obj, member, "acce
       throw new Error("Location Button requires a browser document");
     }
     hideUndefinedLocationButtons();
-    const container = document.getElementById(containerId);
+    const container = findLocationButtonContainer(containerId);
     if (!container) {
       throw new Error(`Location Button container not found: ${containerId}`);
     }
-    const existingHandle = locationButtonMountByContainerId.get(containerId);
-    if (existingHandle) destroyLocationButton(existingHandle);
+    for (const existingHandle of locationButtonHandles(containerId)) {
+      if (locationButtonMounts.get(existingHandle)?.container === container) destroyLocationButton(existingHandle);
+    }
     const element = document.createElement("os-location-button");
     applyLocationButtonProperties(element, properties);
     const grantListener = (event) => {
@@ -455,7 +464,7 @@ var __privateMethod = (obj, member, method) => (__accessCheck(obj, member, "acce
     element.addEventListener("location-error", errorListener);
     container.replaceChildren(element);
     const handle = v4();
-    locationButtonMountByContainerId.set(containerId, handle);
+    locationButtonHandlesByContainerId.set(containerId, [...locationButtonHandles(containerId), handle]);
     locationButtonMounts.set(handle, {
       containerId,
       container,
@@ -472,31 +481,32 @@ var __privateMethod = (obj, member, method) => (__accessCheck(obj, member, "acce
   function updateLocationButton(handle, properties) {
     const mount = locationButtonMounts.get(handle);
     if (!mount) throw new Error("Location Button handle is not mounted");
-    const currentContainer = document.getElementById(mount.containerId);
-    if (!currentContainer) {
-      throw new Error(`Location Button container not found: ${mount.containerId}`);
+    if (!mount.container.isConnected) {
+      const container = findLocationButtonContainer(mount.containerId);
+      if (!container) {
+        throw new Error(`Location Button container not found: ${mount.containerId}`);
+      }
+      mount.container = container;
     }
-    if (currentContainer !== mount.container || mount.element.parentElement !== currentContainer) {
-      currentContainer.replaceChildren(mount.element);
-      mount.container = currentContainer;
-    }
+    if (mount.element.parentElement !== mount.container) mount.container.replaceChildren(mount.element);
     applyLocationButtonProperties(mount.element, properties);
   }
   function updateLocationButtonInContainer(containerId, properties) {
-    const handle = locationButtonMountByContainerId.get(containerId);
+    const handles = locationButtonHandles(containerId);
+    const handle = handles[handles.length - 1];
     if (handle) updateLocationButton(handle, properties);
   }
   function destroyLocationButton(handle) {
     const mount = locationButtonMounts.get(handle);
     if (!mount) return;
     locationButtonMounts.delete(handle);
-    if (locationButtonMountByContainerId.get(mount.containerId) === handle) {
-      locationButtonMountByContainerId.delete(mount.containerId);
-    }
+    const handles = locationButtonHandles(mount.containerId).filter((other) => other !== handle);
+    if (handles.length > 0) locationButtonHandlesByContainerId.set(mount.containerId, handles);
+    else locationButtonHandlesByContainerId.delete(mount.containerId);
     mount.dispose();
   }
   function destroyLocationButtonInContainer(containerId) {
-    const handle = locationButtonMountByContainerId.get(containerId);
+    const handle = locationButtonHandles(containerId)[0];
     if (handle) destroyLocationButton(handle);
   }
   exports2.OSGeolocationInstance = OSGeolocationInstance;

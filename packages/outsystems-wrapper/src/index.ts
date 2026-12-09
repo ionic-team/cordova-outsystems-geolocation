@@ -424,7 +424,20 @@ interface LocationButtonMount {
 }
 
 const locationButtonMounts = new Map<string, LocationButtonMount>()
-const locationButtonMountByContainerId = new Map<string, string>()
+// Handles by Container ID, oldest first. Navigating to the screen already shown renders a second
+// copy of it with the same IDs, and the old copy is destroyed only after the new one mounts.
+const locationButtonHandlesByContainerId = new Map<string, string[]>()
+
+function locationButtonHandles(containerId: string): string[] {
+    return locationButtonHandlesByContainerId.get(containerId) ?? []
+}
+
+// Prefers a container with this ID that has no button yet: the new screen's, while the old one is still shown.
+function findLocationButtonContainer(containerId: string): HTMLElement | null {
+    const taken = new Set(locationButtonHandles(containerId).map((handle) => locationButtonMounts.get(handle)?.container))
+    const containers = Array.from(document.querySelectorAll<HTMLElement>(`[id="${CSS.escape(containerId)}"]`))
+    return containers.find((container) => !taken.has(container)) ?? containers[0] ?? null
+}
 
 // Primary color of the app's design system, used when BackgroundColor is empty or isn't a valid
 // CSS color. Resolved by the browser on the element: the background primary variables first
@@ -516,13 +529,14 @@ export function mountLocationButton(
         throw new Error("Location Button requires a browser document")
     }
     hideUndefinedLocationButtons()
-    const container = document.getElementById(containerId)
+    const container = findLocationButtonContainer(containerId)
     if (!container) {
         throw new Error(`Location Button container not found: ${containerId}`)
     }
 
-    const existingHandle = locationButtonMountByContainerId.get(containerId)
-    if (existingHandle) destroyLocationButton(existingHandle)
+    for (const existingHandle of locationButtonHandles(containerId)) {
+        if (locationButtonMounts.get(existingHandle)?.container === container) destroyLocationButton(existingHandle)
+    }
 
     const element = document.createElement("os-location-button")
     applyLocationButtonProperties(element, properties)
@@ -578,7 +592,7 @@ export function mountLocationButton(
     container.replaceChildren(element)
 
     const handle = uuidv4()
-    locationButtonMountByContainerId.set(containerId, handle)
+    locationButtonHandlesByContainerId.set(containerId, [...locationButtonHandles(containerId), handle])
     locationButtonMounts.set(handle, {
         containerId,
         container,
@@ -599,14 +613,14 @@ export function updateLocationButton(
 ): void {
     const mount = locationButtonMounts.get(handle)
     if (!mount) throw new Error("Location Button handle is not mounted")
-    const currentContainer = document.getElementById(mount.containerId)
-    if (!currentContainer) {
-        throw new Error(`Location Button container not found: ${mount.containerId}`)
+    if (!mount.container.isConnected) {
+        const container = findLocationButtonContainer(mount.containerId)
+        if (!container) {
+            throw new Error(`Location Button container not found: ${mount.containerId}`)
+        }
+        mount.container = container
     }
-    if (currentContainer !== mount.container || mount.element.parentElement !== currentContainer) {
-        currentContainer.replaceChildren(mount.element)
-        mount.container = currentContainer
-    }
+    if (mount.element.parentElement !== mount.container) mount.container.replaceChildren(mount.element)
     applyLocationButtonProperties(mount.element, properties)
 }
 
@@ -614,7 +628,8 @@ export function updateLocationButtonInContainer(
     containerId: string,
     properties: LocationButtonProperties,
 ): void {
-    const handle = locationButtonMountByContainerId.get(containerId)
+    const handles = locationButtonHandles(containerId)
+    const handle = handles[handles.length - 1]
     if (handle) updateLocationButton(handle, properties)
 }
 
@@ -622,13 +637,13 @@ export function destroyLocationButton(handle: string): void {
     const mount = locationButtonMounts.get(handle)
     if (!mount) return
     locationButtonMounts.delete(handle)
-    if (locationButtonMountByContainerId.get(mount.containerId) === handle) {
-        locationButtonMountByContainerId.delete(mount.containerId)
-    }
+    const handles = locationButtonHandles(mount.containerId).filter((other) => other !== handle)
+    if (handles.length > 0) locationButtonHandlesByContainerId.set(mount.containerId, handles)
+    else locationButtonHandlesByContainerId.delete(mount.containerId)
     mount.dispose()
 }
 
 export function destroyLocationButtonInContainer(containerId: string): void {
-    const handle = locationButtonMountByContainerId.get(containerId)
+    const handle = locationButtonHandles(containerId)[0]
     if (handle) destroyLocationButton(handle)
 }
