@@ -172,7 +172,7 @@ hide the `compat` button on older Android versions.
 
 **Returns:** <code>Promise&lt;<a href="#locationbuttonstate">LocationButtonState</a>&gt;</code>
 
-**Since:** 1.4.0
+**Since:** 2.0.0
 
 --------------------
 
@@ -192,7 +192,7 @@ hide the `compat` button on older Android versions.
 
 | Prop        | Type                                               | Description                                                                                                                                                                                                                                                                                             | Since |
 | ----------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
-| **`state`** | <code>'system' \| 'compat' \| 'unavailable'</code> | `system` on Android 17 and later, where the system draws the button. `compat` on older Android versions, which show Google's compatibility button. `unavailable` on iOS and in the browser, or when the native code doesn't support the button, where the `os-location-button` element renders nothing. | 1.4.0 |
+| **`state`** | <code>'system' \| 'compat' \| 'unavailable'</code> | `system` on Android 17 and later, where the system draws the button. `compat` on older Android versions, which show Google's compatibility button. `unavailable` on iOS and in the browser, or when the native code doesn't support the button, where the `os-location-button` element renders nothing. | 2.0.0 |
 
 
 ### Type Aliases

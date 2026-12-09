@@ -30,7 +30,7 @@ export interface IGeolocationPlugin {
      * The button is Android only. Use this to show your own control where it is `unavailable`, or to
      * hide the `compat` button on older Android versions.
      *
-     * @since 1.4.0
+     * @since 2.0.0
      */
     getLocationButtonState(): Promise<LocationButtonState>;
 }
@@ -43,7 +43,7 @@ export interface LocationButtonState {
      * `unavailable` on iOS and in the browser, or when the native code doesn't support the button,
      * where the `os-location-button` element renders nothing.
      *
-     * @since 1.4.0
+     * @since 2.0.0
      */
     state: 'system' | 'compat' | 'unavailable';
 }
