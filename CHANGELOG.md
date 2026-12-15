@@ -1,3 +1,10 @@
+## [1.3.5](https://github.com/ionic-team/cordova-outsystems-geolocation/compare/1.3.4...1.3.5) (2026-12-10)
+
+
+### Bug Fixes
+
+* **android:** bump iongeolocation-android to 3.0.0 ([#33](https://github.com/ionic-team/cordova-outsystems-geolocation/issues/33)) ([a615d98](https://github.com/ionic-team/cordova-outsystems-geolocation/commit/a615d9822985a911faa0f2dfb2b6337586af9fd1))
+
 ## [1.3.4](https://github.com/ionic-team/cordova-outsystems-geolocation/compare/1.3.3...1.3.4) (2026-10-23)
 
 
