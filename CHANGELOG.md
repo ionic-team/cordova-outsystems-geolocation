@@ -1,3 +1,20 @@
+# [2.0.0](https://github.com/ionic-team/cordova-outsystems-geolocation/compare/1.3.5...2.0.0) (2026-12-18)
+
+
+### Build System
+
+* **android:** require MABS 13 for the location button ([a5ca838](https://github.com/ionic-team/cordova-outsystems-geolocation/commit/a5ca8384fa19d5f51fad4957634dc8c00a1ead51)), closes [#34](https://github.com/ionic-team/cordova-outsystems-geolocation/issues/34)
+
+
+### Features
+
+* **android:** add native location button for API 37 ([#34](https://github.com/ionic-team/cordova-outsystems-geolocation/issues/34)) ([4e7c970](https://github.com/ionic-team/cordova-outsystems-geolocation/commit/4e7c970c6a3285e7560d8e2a71f3ada2f5c98d7c)), closes [#31](https://github.com/ionic-team/cordova-outsystems-geolocation/issues/31)
+
+
+### BREAKING CHANGES
+
+* **android:** requires MABS 13 (Android SDK 37); MABS 12 builds fail
+
 ## [1.3.5](https://github.com/ionic-team/cordova-outsystems-geolocation/compare/1.3.4...1.3.5) (2026-12-10)
 
 
