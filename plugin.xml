@@ -6,22 +6,32 @@
     <js-module name="Geolocation" src="packages/cordova-plugin/dist/plugin.js">
         <clobbers target="cordova.plugins.Geolocation"/>
     </js-module>
+    <js-module name="GeolocationLocationButton" src="packages/cordova-plugin/dist/location-button.js">
+        <runs />
+    </js-module>
     <platform name="android">
         <config-file parent="/*" target="res/xml/config.xml">
             <feature name="OSGeolocation">
                 <param name="android-package" value="com.outsystems.plugins.geolocation.OSGeolocation"/>
                 <param name="onload" value="true"/>
             </feature>
-            <preference name="GradlePluginKotlinEnabled" value="true"/>
-            <preference name="GradlePluginKotlinCodeStyle" value="official"/>
+            <feature name="OSGeolocationIslands">
+                <param name="android-package" value="com.outsystems.plugins.geolocation.OSGeolocationIslands" />
+                <param name="onload" value="true" />
+            </feature>
+            <preference name="GradlePluginKotlinEnabled" value="true" />
+            <preference name="GradlePluginKotlinCodeStyle" value="official" />
             <preference name="AndroidXEnabled" value="true"/>
         </config-file>
+        
         <preference name="LOCATION_PERMISSION_TYPE" default="PRECISE"/>
         <hook type="after_prepare" src="hooks/androidLocationPermissions.js"/>
-        <source-file src="packages/cordova-plugin/android/OSGeolocation.kt" target-dir="app/src/main/kotlin/com/outsystems/plugins/geolocation"/>
-        <source-file src="packages/cordova-plugin/android/OSGeolocationPermissionEvents.kt" target-dir="app/src/main/kotlin/com/outsystems/plugins/geolocation"/>
-        <source-file src="packages/cordova-plugin/android/OSGeolocationErrors.kt" target-dir="app/src/main/kotlin/com/outsystems/plugins/geolocation"/>
-        <framework src="packages/cordova-plugin/android/build.gradle" custom="true" type="gradleReference"/>
+
+        <source-file src="packages/cordova-plugin/android/OSGeolocation.kt" target-dir="app/src/main/kotlin/com/outsystems/plugins/geolocation" />
+        <source-file src="packages/cordova-plugin/android/OSGeolocationPermissionEvents.kt" target-dir="app/src/main/kotlin/com/outsystems/plugins/geolocation" />
+        <source-file src="packages/cordova-plugin/android/OSGeolocationErrors.kt" target-dir="app/src/main/kotlin/com/outsystems/plugins/geolocation" />
+        <source-file src="packages/cordova-plugin/android/OSGeolocationIslands.kt" target-dir="app/src/main/kotlin/com/outsystems/plugins/geolocation" />
+        <framework src="packages/cordova-plugin/android/build.gradle" custom="true" type="gradleReference" />
     </platform>
     <platform name="ios" package="swift">
         <config-file parent="/*" target="config.xml">

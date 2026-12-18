@@ -1,0 +1,235 @@
+package com.outsystems.plugins.geolocation
+
+import android.webkit.WebView
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import io.ionic.libs.iongeolocationlib.controller.IONGLOCController
+import io.ionic.libs.iongeolocationlib.model.IONGLOCException
+import io.ionic.libs.iongeolocationlib.model.IONGLOCLocationResult
+import io.ionic.libs.iongeolocationlib.view.IONGLOCLocationButtonRegistry
+import io.ionic.libs.ionnativeislandslib.NativeIslandsBridgeValidationError
+import io.ionic.libs.ionnativeislandslib.NativeIslandsBridgeValidator
+import io.ionic.libs.ionnativeislandslib.NativeIslandsController
+import io.ionic.libs.ionnativeislandslib.NativeIslandsScrollChannel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import org.apache.cordova.CallbackContext
+import org.apache.cordova.CordovaPlugin
+import org.apache.cordova.PluginResult
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Internal Cordova bridge used by the Geolocation Location Button element. */
+class OSGeolocationIslands : CordovaPlugin() {
+
+    private lateinit var controller: NativeIslandsController
+    private lateinit var locationController: IONGLOCController
+    private lateinit var locationCoroutineScope: CoroutineScope
+    @Volatile
+    private var eventsChannel: CallbackContext? = null
+
+    override fun pluginInitialize() {
+        // Owns its own IONGLOCController, independent of OSGeolocation's — the two
+        // are separate CordovaPlugin instances and sharing one would depend on
+        // Cordova's plugin init ordering, which isn't a documented guarantee.
+        locationCoroutineScope = CoroutineScope(Dispatchers.Main)
+        val activityLauncher = cordova.activity.registerForActivityResult(
+            ActivityResultContracts.StartIntentSenderForResult()
+        ) { result ->
+            locationCoroutineScope.launch {
+                locationController.onResolvableExceptionResult(result.resultCode)
+            }
+        }
+        locationController = IONGLOCController(cordova.context, activityLauncher)
+
+        IONGLOCLocationButtonRegistry.register(
+            locationController,
+            ::mapButtonErrorCode,
+            ::mapButtonPosition,
+        )
+        controller = NativeIslandsController { event, payload ->
+            val channel = eventsChannel ?: return@NativeIslandsController
+            val message = JSONObject().put("event", event).put("data", payload)
+            channel.sendPluginResult(PluginResult(PluginResult.Status.OK, message).apply {
+                keepCallback = true
+            })
+        }
+        val view = webView.view as WebView
+        controller.bind(view, cordova.activity)
+        cordova.activity.runOnUiThread {
+            // Cordova serves the app from scheme://hostname.
+            val scheme = preferences.getString("scheme", "https").lowercase()
+            val hostname = preferences.getString("hostname", "localhost").lowercase()
+            NativeIslandsScrollChannel.install(
+                view,
+                "OSGeolocationIslands",
+                setOf("$scheme://$hostname"),
+                controller::receiveScrollOffsets,
+                controller::receiveDirect,
+            )
+            // Read on the UI thread after binding, so it can't overwrite a resume that arrived first.
+            // The controller adds its native host with the first layout, not at app launch.
+            val lifecycle = (cordova.activity as? LifecycleOwner)?.lifecycle
+            if (lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true) {
+                controller.onHostResume()
+            } else {
+                controller.onHostPause()
+            }
+        }
+    }
+
+    override fun execute(action: String, args: JSONArray, callback: CallbackContext): Boolean {
+        if (action !in SUPPORTED_ACTIONS) return false
+        if (action == "getLocationButtonState") {
+            val state = if (IONGLOCLocationButtonRegistry.requiresUnobscuredSurface()) "system" else "compat"
+            callback.success(JSONObject().put("state", state))
+            return true
+        }
+        val envelope = args.opt(0) as? JSONObject
+        if (envelope == null) {
+            reject(callback, "invalid_request", "operation envelope must be an object")
+            return true
+        }
+
+        return when (action) {
+            "applyLayout" -> {
+                controller.submitLayout(envelope, failure = { code, message -> reject(callback, code, message) }) {
+                    callback.success(it)
+                }
+                true
+            }
+
+            "applyScrollOffsets" -> {
+                controller.submitScrollOffsets(envelope, failure = { code, message -> reject(callback, code, message) }) {
+                    callback.success()
+                }
+                true
+            }
+
+            "command" -> {
+                controller.submitCommand(envelope, failure = { code, message -> reject(callback, code, message) }) {
+                    callback.success()
+                }
+                true
+            }
+
+            "reset" -> {
+                controller.submitReset(envelope, failure = { code, message -> reject(callback, code, message) }) {
+                    callback.success(it)
+                }
+                true
+            }
+
+            "events" -> {
+                if (!validate(callback, NativeIslandsBridgeValidator.validateOperation("events", envelope))) {
+                    return true
+                }
+                closeEventsChannel()
+                eventsChannel = callback
+                callback.sendPluginResult(PluginResult(PluginResult.Status.NO_RESULT).apply {
+                    keepCallback = true
+                })
+                true
+            }
+
+            else -> error("unreachable")
+        }
+    }
+
+    /**
+     * Maps a Location Button `fetchPosition()` failure to the matching `OSGeolocationErrors` code.
+     * Passed to [IONGLOCLocationButtonRegistry.register] so the button's error events carry the
+     * same codes as the regular API (see `OSGeolocation`'s `handleErrors`, which shares this mapping).
+     * @param exception Throwable to map
+     */
+    private fun mapButtonErrorCode(exception: Throwable): String? =
+        ((exception as? IONGLOCException)?.let { mapToErrorInfo(it) } ?: OSGeolocationErrors.POSITION_UNAVAILABLE).code
+
+    /**
+     * Maps a Location Button `fetchPosition()` success into the nested `{ timestamp, coords }`
+     * shape matching the JS-facing `Position` type. `IONGLOCLocationResult` itself is flat, and
+     * this repo's regular API (`OSGeolocation.kt`) emits that same flat shape directly via Gson —
+     * there's no existing nested builder to reuse here, unlike Capacitor's `getJSObjectForLocation`.
+     * Passed to [IONGLOCLocationButtonRegistry.register].
+     *
+     * `coords` is built as a real `org.json.JSONObject`. A nested plain `Map` would also survive,
+     * since `NativeIslandsController` converts maps and lists recursively, but building it here keeps
+     * the emitted shape obvious at the call site. `JSONObject.put(key, null)` removes the key rather
+     * than storing a null, so nullable fields need an explicit `JSONObject.NULL`.
+     * @param location IONGLOCLocationResult to map
+     */
+    private fun mapButtonPosition(location: IONGLOCLocationResult): Map<String, Any?> = mapOf(
+        "timestamp" to location.timestamp,
+        "coords" to JSONObject().apply {
+            put("latitude", location.latitude)
+            put("longitude", location.longitude)
+            put("altitude", location.altitude)
+            put("accuracy", location.accuracy.toDouble())
+            put("altitudeAccuracy", location.altitudeAccuracy ?: JSONObject.NULL)
+            put("heading", location.heading)
+            put("speed", location.speed)
+            put("magneticHeading", location.magneticHeading ?: JSONObject.NULL)
+            put("trueHeading", location.trueHeading ?: JSONObject.NULL)
+            put("headingAccuracy", location.headingAccuracy ?: JSONObject.NULL)
+            put("course", location.course ?: JSONObject.NULL)
+        },
+    )
+
+    private fun validate(
+        callback: CallbackContext,
+        error: NativeIslandsBridgeValidationError?,
+    ): Boolean =
+        if (error == null) {
+            true
+        } else {
+            reject(callback, error.code, error.message)
+            false
+        }
+
+    private fun reject(callback: CallbackContext, code: String, message: String) {
+        callback.error(JSONObject().put("code", code).put("message", message))
+    }
+
+    private fun closeEventsChannel() {
+        val channel = eventsChannel ?: return
+        eventsChannel = null
+        channel.sendPluginResult(PluginResult(PluginResult.Status.NO_RESULT).apply {
+            keepCallback = false
+        })
+    }
+
+    override fun onReset() {
+        closeEventsChannel()
+        controller.reset()
+    }
+
+    override fun onResume(multitasking: Boolean) {
+        controller.onHostResume()
+    }
+
+    override fun onPause(multitasking: Boolean) {
+        controller.onHostPause()
+    }
+
+    override fun onDestroy() {
+        IONGLOCLocationButtonRegistry.unregister(locationController)
+        closeEventsChannel()
+        controller.dispose()
+        locationCoroutineScope.cancel()
+    }
+
+    companion object {
+        private val SUPPORTED_ACTIONS =
+            setOf(
+                "applyLayout",
+                "applyScrollOffsets",
+                "command",
+                "reset",
+                "events",
+                "getLocationButtonState",
+            )
+    }
+}

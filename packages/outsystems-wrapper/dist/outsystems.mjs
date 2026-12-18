@@ -160,6 +160,29 @@ class OSGeolocation {
     return watchId;
   }
   /**
+   * Tells whether the Location Button shows a button: AVAILABLE_SYSTEM on Android 17 and later,
+   * AVAILABLE_COMPAT on older Android versions, and UNAVAILABLE on iOS, in a PWA, or when the
+   * native code doesn't support the button.
+   */
+  getLocationButtonState(success) {
+    const resolve = (result) => {
+      if (result?.state === "system") success("AVAILABLE_SYSTEM");
+      else if (result?.state === "compat") success("AVAILABLE_COMPAT");
+      else success("UNAVAILABLE");
+    };
+    let plugin;
+    if (__privateMethod(this, _OSGeolocation_instances, isCapacitorPluginDefined_fn).call(this)) {
+      plugin = window.CapacitorPlugins.Geolocation;
+    } else if (__privateMethod(this, _OSGeolocation_instances, isCordovaPluginDefined_fn).call(this)) {
+      plugin = cordova.plugins.Geolocation;
+    }
+    if (typeof plugin?.getLocationButtonState !== "function") {
+      resolve();
+      return;
+    }
+    plugin.getLocationButtonState().then(resolve, () => resolve());
+  }
+  /**
   * Clears the specified heading watch.
   */
   clearWatch(options, success = () => {
@@ -327,6 +350,166 @@ hasNativeTimeoutHandling_fn = function(success) {
   }
 };
 const OSGeolocationInstance = new OSGeolocation();
+const locationButtonMounts = /* @__PURE__ */ new Map();
+const locationButtonHandlesByContainerId = /* @__PURE__ */ new Map();
+function locationButtonHandles(containerId) {
+  return locationButtonHandlesByContainerId.get(containerId) ?? [];
+}
+function findLocationButtonContainer(containerId) {
+  const taken = new Set(locationButtonHandles(containerId).map((handle) => locationButtonMounts.get(handle)?.container));
+  const containers = Array.from(document.querySelectorAll(`[id="${CSS.escape(containerId)}"]`));
+  return containers.find((container) => !taken.has(container)) ?? containers[0] ?? null;
+}
+const defaultBackgroundColor = "var(--token-bg-primary-base-default, var(--background-color-primary, var(--token-semantics-primary-base, var(--color-primary, #105CEF))))";
+function resolveBackgroundColor(value) {
+  const color = typeof value === "string" ? value.trim() : "";
+  return color !== "" && CSS.supports("color", color) ? color : defaultBackgroundColor;
+}
+const locationButtonStyles = [
+  ["backgroundColor", "background-color", ""],
+  ["textColor", "color", ""],
+  ["iconColor", "--os-location-button-icon-color", ""],
+  ["borderColor", "border-color", ""],
+  ["cornerRadius", "border-radius", "px"],
+  ["borderWidth", "border-width", "px"]
+];
+const locationButtonAttributes = [
+  ["textType", "text-type", (value) => String(value)],
+  ["maximumAge", "maximum-age", (value) => String(value)],
+  ["timeout", "timeout", (value) => String(value)],
+  ["enableLocationFallback", "enable-location-fallback", (value) => value ? "true" : "false"]
+];
+function applyLocationButtonProperties(element, properties) {
+  for (const [property, attribute, format] of locationButtonAttributes) {
+    if (!Object.prototype.hasOwnProperty.call(properties, property)) continue;
+    const value = properties[property];
+    if (value === void 0 || value === null || value === "") {
+      element.removeAttribute(attribute);
+    } else {
+      element.setAttribute(attribute, format(value));
+    }
+  }
+  for (const [property, cssProperty, unit] of locationButtonStyles) {
+    if (!Object.prototype.hasOwnProperty.call(properties, property)) continue;
+    if (property === "backgroundColor") {
+      element.style.setProperty(cssProperty, resolveBackgroundColor(properties[property]));
+      continue;
+    }
+    const value = properties[property];
+    if (value === void 0 || value === null || value === "") {
+      element.style.removeProperty(cssProperty);
+    } else {
+      element.style.setProperty(cssProperty, `${String(value)}${unit}`);
+    }
+  }
+}
+function hideUndefinedLocationButtons() {
+  if (document.querySelector("style[data-os-location-button-undefined]")) return;
+  const style = document.createElement("style");
+  style.dataset.osLocationButtonUndefined = "";
+  style.textContent = "os-location-button:not(:defined) { display: none !important; }";
+  document.head.append(style);
+}
+function mountLocationButton(containerId, properties, onGrant, onPosition, onError) {
+  if (typeof document === "undefined" || typeof customElements === "undefined") {
+    throw new Error("Location Button requires a browser document");
+  }
+  hideUndefinedLocationButtons();
+  const container = findLocationButtonContainer(containerId);
+  if (!container) {
+    throw new Error(`Location Button container not found: ${containerId}`);
+  }
+  for (const existingHandle of locationButtonHandles(containerId)) {
+    if (locationButtonMounts.get(existingHandle)?.container === container) destroyLocationButton(existingHandle);
+  }
+  const element = document.createElement("os-location-button");
+  applyLocationButtonProperties(element, properties);
+  const grantListener = (event) => {
+    const detail = event.detail;
+    if (typeof detail?.granted === "boolean") onGrant?.(detail.granted);
+  };
+  const isNestedPosition = (value) => "coords" in value && value.coords != null;
+  const positionListener = (event) => {
+    const detail = event.detail;
+    if (!detail) return;
+    const position = isNestedPosition(detail) ? detail : {
+      timestamp: detail.timestamp,
+      coords: {
+        latitude: detail.latitude,
+        longitude: detail.longitude,
+        accuracy: detail.accuracy,
+        altitude: detail.altitude,
+        altitudeAccuracy: detail.altitudeAccuracy,
+        heading: detail.heading,
+        speed: detail.speed
+      }
+    };
+    if (Number.isFinite(position.coords.latitude) && Number.isFinite(position.coords.longitude) && Number.isFinite(position.coords.accuracy) && Number.isFinite(position.timestamp)) {
+      onPosition?.(position);
+    }
+  };
+  const errorListener = (event) => {
+    const detail = event.detail;
+    onError?.(
+      typeof detail?.reason === "string" ? detail.reason : "Location Button failed",
+      typeof detail?.code === "string" ? detail.code : void 0
+    );
+  };
+  element.addEventListener("location-grant", grantListener);
+  element.addEventListener("location-position", positionListener);
+  element.addEventListener("location-error", errorListener);
+  container.replaceChildren(element);
+  const handle = v4();
+  locationButtonHandlesByContainerId.set(containerId, [...locationButtonHandles(containerId), handle]);
+  locationButtonMounts.set(handle, {
+    containerId,
+    container,
+    element,
+    dispose: () => {
+      element.removeEventListener("location-grant", grantListener);
+      element.removeEventListener("location-position", positionListener);
+      element.removeEventListener("location-error", errorListener);
+      element.remove();
+    }
+  });
+  return handle;
+}
+function updateLocationButton(handle, properties) {
+  const mount = locationButtonMounts.get(handle);
+  if (!mount) throw new Error("Location Button handle is not mounted");
+  if (!mount.container.isConnected) {
+    const container = findLocationButtonContainer(mount.containerId);
+    if (!container) {
+      throw new Error(`Location Button container not found: ${mount.containerId}`);
+    }
+    mount.container = container;
+  }
+  if (mount.element.parentElement !== mount.container) mount.container.replaceChildren(mount.element);
+  applyLocationButtonProperties(mount.element, properties);
+}
+function updateLocationButtonInContainer(containerId, properties) {
+  const handles = locationButtonHandles(containerId);
+  const handle = handles[handles.length - 1];
+  if (handle) updateLocationButton(handle, properties);
+}
+function destroyLocationButton(handle) {
+  const mount = locationButtonMounts.get(handle);
+  if (!mount) return;
+  locationButtonMounts.delete(handle);
+  const handles = locationButtonHandles(mount.containerId).filter((other) => other !== handle);
+  if (handles.length > 0) locationButtonHandlesByContainerId.set(mount.containerId, handles);
+  else locationButtonHandlesByContainerId.delete(mount.containerId);
+  mount.dispose();
+}
+function destroyLocationButtonInContainer(containerId) {
+  const handle = locationButtonHandles(containerId)[0];
+  if (handle) destroyLocationButton(handle);
+}
 export {
-  OSGeolocationInstance
+  OSGeolocationInstance,
+  destroyLocationButton,
+  destroyLocationButtonInContainer,
+  mountLocationButton,
+  updateLocationButton,
+  updateLocationButtonInContainer
 };
